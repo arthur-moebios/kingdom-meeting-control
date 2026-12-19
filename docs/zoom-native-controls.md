@@ -6,6 +6,25 @@ simulados. A admissão individual foi integrada ao painel nativo e ensaiada na s
 participantes de um para dois. Os demais comandos desta camada permanecem sem
 ensaio de efeito na reunião. Sem integração ao painel web oficial.
 
+## Versões do Zoom suportadas
+
+`scripts/research/zoom-native-layouts.json` guarda um perfil por versão
+(7.1.9.48550 e 7.2.5.51704): SHA-256 das DLLs, endereços e posições dos campos.
+O perfil é escolhido pelo hash da `zoom_meeting_bridge.dll` em uso, lido sem
+injeção. Versão desconhecida é recusada antes de qualquer chamada, com a lista
+das versões suportadas. Cada atualização do Zoom exige um perfil novo.
+
+Para incluir uma versão: comparar as DLLs novas com as de um perfil existente,
+acrescentar o perfil e executar `verify-zoom-native-controls.mjs` com o caminho
+da nova `zoom_meeting_bridge.dll` e os testes `test_zoom_native_*`. Depois,
+começar no Zoom real pelas consultas que não alteram nada.
+
+Na 7.2.5, `CStringT` saiu de `Cmmlib.dll` e passou para `CmmBase.dll`. As
+preferências de entrada (`preview-*` e `entry-*`, só de pesquisa) não foram
+mapeadas nessa versão e são recusadas.
+
+## Origem do catálogo
+
 O REA/Ghidra analisou os binários instalados do Zoom 7.1.9.48550. O catálogo
 `scripts/research/zoom-native-controls.json` registra a identidade do binário,
 interface, slot, RVA, argumentos e evidência de cada operação. O executor

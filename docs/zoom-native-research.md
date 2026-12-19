@@ -12,6 +12,10 @@ Isso não comprova que um executável isolado seja suficiente para empacotar o c
 
 ## Evidências e limites
 
+Os endereços deste documento são da versão 7.1.9.48550. Os da 7.2.5.51704
+ficam em `scripts/research/zoom-native-layouts.json`; ver
+[zoom-native-controls.md](zoom-native-controls.md).
+
 Binários instalados do Zoom 7.1.9.48550, analisados sem modificar seus bytes:
 
 | Componente | SHA-256 | Resultado |
