@@ -19,6 +19,8 @@ internal static class DesktopWindows
     [StructLayout(LayoutKind.Sequential)] internal struct Placement
     { public int Length, Flags, ShowCmd; public Point Min, Max; public Rect Normal; }
     [DllImport("user32.dll")] internal static extern bool EnumWindows(EnumProc callback, IntPtr arg);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr arg);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr handle, uint flags);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr handle);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr handle);
@@ -62,6 +64,23 @@ internal static class DesktopWindows
         var matches = new List<IntPtr>();
         EnumWindows((h, a) => { if (IsWindowVisible(h) && IsZoom(h)) matches.Add(h); return true; }, IntPtr.Zero);
         return matches.Count == 1 ? matches[0] : IntPtr.Zero;
+    }
+    // Visible direct children drawn by the same process. A child that hosts windows
+    // of another process (embedded browser: polls, apps) has no video and could
+    // stall the reader, so it is left out.
+    internal static List<IntPtr> OwnChildren(IntPtr parent)
+    {
+        uint owner; GetWindowThreadProcessId(parent, out owner);
+        var children = new List<IntPtr>();
+        EnumChildWindows(parent, (h, a) => { if (GetAncestor(h, 1) == parent && IsWindowVisible(h)) children.Add(h); return true; }, IntPtr.Zero);
+        children.RemoveAll(child =>
+        {
+            uint pid; GetWindowThreadProcessId(child, out pid);
+            bool foreign = pid != owner;
+            if (!foreign) EnumChildWindows(child, (h, a) => { uint p; GetWindowThreadProcessId(h, out p); foreign = p != owner; return !foreign; }, IntPtr.Zero);
+            return foreign;
+        });
+        return children;
     }
     internal static IntPtr JwOperator()
     {
@@ -311,11 +330,19 @@ internal sealed class OperatorDesktop : IDisposable
         if (source == IntPtr.Zero || !DesktopWindows.IsWindow(source)) return;
         try
         {
-            var root = AutomationElement.FromHandle(source);
-            var panes = root.FindAll(TreeScope.Descendants, new OrCondition(
+            // Zoom renders video in child windows. Reading the whole meeting window also
+            // walks the controls it draws itself, which took 12-15 s in Zoom 7.2.5 and
+            // left the preview paused between scans.
+            var types = new OrCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Pane),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Custom),
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group)));
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group));
+            var panes = new List<AutomationElement>();
+            foreach (var child in DesktopWindows.OwnChildren(source))
+            {
+                try { foreach (AutomationElement pane in AutomationElement.FromHandle(child).FindAll(TreeScope.Subtree, types)) panes.Add(pane); }
+                catch (ElementNotAvailableException) { } // closed during the scan
+            }
             var hostRole = new Regex(@"\((?:Anfitrião|Host)(?:,|\))", RegexOptions.IgnoreCase);
             Rectangle bounds = DesktopWindows.Bounds(source), best = Rectangle.Empty;
             string identity = null;
@@ -383,7 +410,8 @@ internal sealed class OperatorDesktop : IDisposable
         if (!DesktopWindows.IsWindow(hostSource)) return new CameraAssessment("unavailable", CameraReason.ZoomAusente);
         string blocker = CompositionBlocker(hostSource, hostCrop);
         if (blocker != null) return new CameraAssessment("paused", blocker);
-        if (DateTime.UtcNow - hostScanAt > TimeSpan.FromSeconds(2)) return new CameraAssessment("paused", CameraReason.VarreduraAntiga);
+        // Scans normally finish within 1.5 s of each other; tolerate one slow answer.
+        if (DateTime.UtcNow - hostScanAt > TimeSpan.FromSeconds(4)) return new CameraAssessment("paused", CameraReason.VarreduraAntiga);
         if (DateTime.UtcNow - dwmFailedAt < TimeSpan.FromSeconds(3)) return new CameraAssessment("unavailable", CameraReason.DwmRecusou);
         if (embeddedCamera && !SlotGeometryUsable()) return new CameraAssessment("paused", CameraReason.OcultaPelaPagina);
         return new CameraAssessment("active", CameraReason.Ok);
