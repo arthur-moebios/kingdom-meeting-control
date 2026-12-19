@@ -14,6 +14,11 @@
 5. Android: use **Instalar no celular** quando disponível ou o menu do navegador.
    iPhone: **Compartilhar → Adicionar à Tela de Início**.
 
+Se o túnel for apagado da conta Cloudflare, o painel informa que ele não existe
+mais. Clique de novo em **Criar e ativar link fixo**: o app confirma na conta que
+o túnel sumiu, cria outro e atualiza o registro DNS do próprio endereço. A
+credencial antiga fica guardada na pasta de dados.
+
 O link permanece igual ao reiniciar o app ou trocar o IP da conexão. O
 computador precisa estar ligado, com o app aberto e internet disponível. O
 conector inicia com o app quando configurado e é encerrado no fechamento normal.

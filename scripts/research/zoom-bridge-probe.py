@@ -11,7 +11,14 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, os.environ.get('KMC_NATIVE_TOOLS', str(ROOT / 'runtime/data/zoom-native-tools')))
-BRIDGE_SHA = '417c53cd26dfd8c24d6b9225db18bdc4fc03ec198aa2dac8f61c80322bc5f2b2'
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), pathlib.Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+layouts = load('zoom-native-layouts')
 
 class BridgeClient:
     def __init__(self, pid, controls=False):
@@ -19,9 +26,7 @@ class BridgeClient:
         self.controls = controls
         self.session = None
         self.script = None
-        spec = importlib.util.spec_from_file_location('zoom_window_inventory', pathlib.Path(__file__).with_name('zoom-native-windows.py'))
-        self.windows = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.windows)
+        self.windows = load('zoom-native-windows')
 
     def wake_window(self, thread):
         windows = [w for w in self.windows.windows_for_process(self.pid) if w['threadId'] == thread]
@@ -29,13 +34,18 @@ class BridgeClient:
         return str(preferred['hwnd'] if preferred else windows[0]['hwnd'] if windows else 0)
 
     def __enter__(self):
+        # Identify the running build with read-only access first: an unsupported
+        # Zoom is refused before anything is injected into its process.
+        with load('zoom-native-memory').ProcessReader(self.pid) as reader:
+            self.profile = layouts.select(layouts.file_hash(reader.module(layouts.BRIDGE)['path']))
         import frida
         self.session = frida.attach(self.pid)
         try:
-            source = pathlib.Path(__file__).with_suffix('.js').read_text(encoding='utf-8')
+            source = 'const ZOOM_LAYOUT = ' + json.dumps({key: self.profile[key] for key in ('zoomVersion', 'stringModule', 'bridge', 'polls')}) + ';\n'
+            source += pathlib.Path(__file__).with_suffix('.js').read_text(encoding='utf-8')
             if self.controls:
                 folder = pathlib.Path(__file__).parent
-                catalog = json.loads((folder / 'zoom-native-controls.json').read_text(encoding='utf-8'))
+                catalog = layouts.control_catalog(self.profile)
                 source += '\nconst NATIVE_CONTROL_CATALOG = ' + json.dumps(catalog) + ';\n'
                 source += (folder / 'zoom-native-controls.js').read_text(encoding='utf-8')
             self.script = self.session.create_script(source)
@@ -56,15 +66,18 @@ class BridgeClient:
             if self.session is not None and not self.session.is_detached:
                 self.session.detach()
 
-    def verify(self, name, expected):
+    def verify(self, name):
+        expected = layouts.expected_hash(self.profile, name)
         module = next((m for m in self.inventory['modules'] if m['name'].lower() == name.lower()), None)
         if module is None or module['sha256'] != expected:
             raise RuntimeError(f'Unverified {name}; native operation refused')
 
     def run(self, command, thread=None, hwnd=None, window_pid=None, meeting_id=None):
         if command in ('preview-policy', 'preview-disable', 'preview-restore', 'entry-preferences', 'entry-mute', 'entry-camera-off', 'entry-auto-audio'):
-            self.verify('cmmbiz.dll', '89e9cddcad6a87deb89ce5fe45019cf68060ba5643647f2ad8bc0c1205e89c33')
-            self.verify('Cmmlib.dll', '9142c8d94f3e5ef8b61f2499e101d647f5623bd05b10ab903ee9d231c7a5d246')
+            if not self.profile['entryPreferences']:
+                raise RuntimeError(f'Entry preferences are not mapped for Zoom {self.profile["zoomVersion"]}')
+            self.verify('cmmbiz.dll')
+            self.verify(self.profile['stringModule'])
             if thread is None:
                 raise RuntimeError('--thread is required')
             invoke = lambda action: self.script.exports_sync.run(action, thread, '0', 0, self.wake_window(thread))
@@ -108,13 +121,13 @@ class BridgeClient:
                 time.sleep(0.05)
             return {'command': command, 'changed': True, 'confirmed': after['returnRaw'] == 1 and after['valueRaw'] == desired,
                     'before': before, 'update': update, 'after': after, 'backup': str(backup)}
-        self.verify('zoom_meeting_bridge.dll', BRIDGE_SHA)
+        self.verify(layouts.BRIDGE)
         if command == 'status':
             return {'inventory': self.inventory, 'status': self.script.exports_sync.status()}
-        self.verify('zVideoUI.dll', 'bd40c94d3eb1118e1c89e0216f6902f86b12eb9babf138ab05c844e98aef7749')
-        self.verify('Cmmlib.dll', '9142c8d94f3e5ef8b61f2499e101d647f5623bd05b10ab903ee9d231c7a5d246')
+        self.verify('zVideoUI.dll')
+        self.verify(self.profile['stringModule'])
         if command == 'confirm-preview':
-            self.verify('zVideoApp.dll', '013b84868cb1d2d6c1a45359194d7e090bad87cd1e0ef7e46eba9efbf2f3d2c6')
+            self.verify('zVideoApp.dll')
         if thread is None or (command == 'start' and (not hwnd or not window_pid)):
             raise RuntimeError('--thread is required; start also requires --hwnd and --window-pid')
         return self.script.exports_sync.run(command, thread, str(hwnd or 0), window_pid or 0, self.wake_window(thread), meeting_id or '')

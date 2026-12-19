@@ -184,9 +184,14 @@ requisição de rede é feita (um clone limpo deste repositório não fala com n
 - **Rede de segurança:** o DWM não informa se chegou quadro novo, então o app não consegue provar
   frescor. Em vez disso só mostra a prévia quando nenhum bloqueio conhecido existe (Zoom
   minimizado, invisível, em outra área de trabalho, sem área, recorte fora dos monitores, painel
-  minimizado, varredura de acessibilidade com mais de 2 s). Fora disso a prévia é limpa e a
+  minimizado, varredura de acessibilidade com mais de 4 s). Fora disso a prévia é limpa e a
   página mostra "prévia pausada" com o motivo. Um congelamento que o Windows não sinalize por
   nenhum desses testes **continuaria passando como ao vivo**.
+- **Prévia travando no Zoom 7.2.5 (corrigido na 0.5.10):** a varredura lia a janela inteira da
+  reunião e levava de 12 a 15 s, então a prévia ficava em "aguardando nova leitura do Zoom" na
+  maior parte do tempo. Agora lê só as janelas filhas do Zoom, onde o vídeo é desenhado, e
+  ignora as de navegador embutido. Medido em reunião real com uma câmera em destaque: 0,1 a
+  0,8 s. O modo galeria não foi medido.
 - Janela do Zoom ainda existe e é enumerável (varredura) é tratada separadamente de "a composição
   está ativa" (verificação ao vivo a cada 250 ms em `AssessCamera`).
 - A detecção de menus sobre a câmera usa hit-test em grade (passo de 16 px, até 10x10 pontos).

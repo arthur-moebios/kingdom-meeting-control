@@ -211,8 +211,8 @@ def main():
                                 if selected is None:
                                     raise RuntimeError('Enquete não encontrada')
                                 memory.verify_vector(reader, guard)
-                                client.verify('zVideoAppPlugin.dll', '67939de0ae3508071956204fc62b670bd51bd8b93c0d294b8f92ba4c0929e48f')
-                                client.verify('zWebService.dll', 'c49409475e4a745ae10cd058fb66e19c2426105f479f0335149a0ba267c6ea45')
+                                client.verify('zVideoAppPlugin.dll')
+                                client.verify('zWebService.dll')
                                 result = client.script.exports_sync.launchpoll({'meetingId': args.meeting_id,
                                     'component': hex(layout['component']), 'document': hex(selected)}, args.thread, client.wake_window(args.thread))
                             else:
