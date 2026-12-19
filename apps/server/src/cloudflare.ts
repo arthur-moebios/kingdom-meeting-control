@@ -19,6 +19,9 @@ export function cloudflareOrigin(input: string): string {
     throw new Error('Informe um domínio HTTPS da sua conta Cloudflare, sem caminho ou porta.');
   return url.origin;
 }
+const MISSING = 'O túnel deste app não existe mais na conta Cloudflare. Clique em “Criar e ativar link fixo” para recriá-lo com o mesmo endereço.';
+/** Cloudflare's answer when the configured tunnel was deleted from the account. */
+export function tunnelMissing(log: string): boolean { return /Tunnel not found/i.test(log); }
 export class CloudflareIntegration {
   private config: { origin: string; tunnelId: string; enabled: boolean } = { origin: '', tunnelId: '', enabled: false };
   private running: ChildProcess | null = null;
@@ -33,6 +36,7 @@ export class CloudflareIntegration {
   private closing = false;
   private verified = false;
   private publicReady = false;
+  private missing = false;
   readonly instanceId = randomUUID();
   readonly binary: string;
   readonly directory: string;
@@ -93,12 +97,13 @@ export class CloudflareIntegration {
   }
   async setup(input: string) {
     const origin=cloudflareOrigin(input);
+    const file=path.join(this.directory,'credentials.json');
     if(this.busy) throw new Error('A configuração Cloudflare já está em andamento.');
     if(!fs.existsSync(this.certificate)) throw new Error('Autorize a conta Cloudflare primeiro.');
     this.busy=true; this.error=null;
     try {
+      if(this.config.tunnelId && this.missing) await this.replaceTunnel(origin,file);
       if(!this.config.tunnelId) {
-        const file=path.join(this.directory,'credentials.json');
         // Recover a completed creation even if the previous app closed before saving config.
         if(!fs.existsSync(file)) await this.command(['create','--output','json','--credentials-file',file,'kmc-timers-'+randomUUID().slice(0,8)],'Não foi possível criar o túnel. Confira a autorização da conta.');
         const credentials=JSON.parse(fs.readFileSync(file,'utf8'));
@@ -113,14 +118,37 @@ export class CloudflareIntegration {
     finally { this.busy=false; }
     return this.status();
   }
+  // The old tunnel stays configured until the new one exists and owns the
+  // address, so an interrupted or refused attempt can simply be repeated.
+  private async replaceTunnel(origin: string, file: string) {
+    const previous=this.config.tunnelId, next=path.join(this.directory,'credentials.new.json');
+    const listed=JSON.parse(await this.command(['list','--output','json'],'Não foi possível consultar os túneis da conta Cloudflare.')) as { id?: string }[] | null;
+    if(listed?.some(tunnel=>tunnel.id===previous)) { this.missing=false; return; }
+    if(!fs.existsSync(next)) await this.command(['create','--output','json','--credentials-file',next,'kmc-timers-'+randomUUID().slice(0,8)],'Não foi possível criar o túnel. Confira a autorização da conta.');
+    const { TunnelID: id }=JSON.parse(fs.readFileSync(next,'utf8')) as { TunnelID: string };
+    if(!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Credencial de túnel inválida.');
+    // Only this app's own address may be overwritten: its record points to the
+    // deleted tunnel. Any other address must still be free.
+    await this.command(['route','dns',...(origin===this.config.origin?['--overwrite-dns']:[]),id,new URL(origin).hostname],
+      'Não foi possível criar o endereço. Confira se o domínio está na conta autorizada e se o subdomínio está disponível.');
+    this.stopChild();
+    if(fs.existsSync(file)) fs.renameSync(file,path.join(this.directory,`credentials.${previous}.json`));
+    fs.renameSync(next,file);
+    this.config.tunnelId=id;this.config.origin=origin;this.missing=false;this.save();
+  }
   start() {
     if(this.closing || this.running || !this.config.enabled || !this.config.origin || !this.config.tunnelId) return;
     const file=path.join(this.directory,'tunnel.yml');
     fs.writeFileSync(file,`tunnel: ${this.config.tunnelId}\ncredentials-file: ${JSON.stringify(path.join(this.directory,'credentials.json'))}\ningress:\n  - hostname: ${new URL(this.config.origin).hostname}\n    service: http://127.0.0.1:${this.gatewayPort}\n  - service: http_status:404\n`);
     try {
       const child=this.launch(['tunnel','--config',file,'--no-autoupdate','--metrics',`127.0.0.1:${this.metricsPort}`,'run',this.config.tunnelId]);
-      this.running=child;this.phase='connecting';this.error=null;this.publicReady=false;
-      child.stdout!.on('data',()=>{});child.stderr!.on('data',()=>{});
+      this.running=child;this.missing=false;this.phase='connecting';this.error=null;this.publicReady=false;
+      // Only the known failure is extracted; the log itself is never exposed.
+      let tail='';
+      child.stdout!.on('data',()=>{});child.stderr!.on('data',data=> {
+        tail=(tail+String(data)).slice(-4000);
+        if(this.running===child && !this.missing && tunnelMissing(tail)) {this.missing=true;this.phase='error';this.error=MISSING;}
+      });
       child.on('error',()=> { this.error='Não foi possível iniciar o túnel Cloudflare.'; });
       child.on('close',()=> {
         if(this.running!==child) return;this.running=null;this.phase='connecting';this.publicReady=false;
@@ -133,7 +161,8 @@ export class CloudflareIntegration {
         try {
           const response=await fetch(`http://127.0.0.1:${this.metricsPort}/ready`,{signal:AbortSignal.timeout(1500)});
           if(this.running!==child)return;
-          if(!response.ok) {this.phase='connecting';this.publicReady=false;nextPublicCheck=0;return;}
+          if(!response.ok) {this.phase=this.missing?'error':'connecting';this.publicReady=false;nextPublicCheck=0;return;}
+          if(this.missing) {this.missing=false;this.error=null;tail='';}
           if(Date.now()>=nextPublicCheck) {
             const ready=await checkRemoteOrigin(this.config.origin,this.instanceId);
             if(this.running!==child)return;
@@ -141,7 +170,7 @@ export class CloudflareIntegration {
             nextPublicCheck=Date.now()+(this.publicReady?60000:5000);
           }
           if(this.running===child)this.phase=this.publicReady?'connected':'publishing';
-        } catch { if(this.running===child) {this.phase='connecting';this.publicReady=false;nextPublicCheck=0;} } finally { checking=false; }
+        } catch { if(this.running===child) {this.phase=this.missing?'error':'connecting';this.publicReady=false;nextPublicCheck=0;} } finally { checking=false; }
       },2000);this.health.unref();
     } catch(error) {this.phase='error';this.error=error instanceof Error?error.message:String(error);}
   }
