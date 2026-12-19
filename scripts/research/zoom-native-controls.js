@@ -27,7 +27,7 @@ function validateControlRequest(request) {
 function controlMeeting() {
   const module = Process.getModuleByName('zoom_meeting_bridge.dll');
   const entry = module.getExportByName('GetActiveMeeting');
-  if (!entry.equals(module.base.add(0x23390))) throw new Error('Unexpected meeting entry');
+  if (!entry.equals(module.base.add(ZOOM_LAYOUT.bridge.getActiveMeeting))) throw new Error('Unexpected meeting entry');
   const meeting = new NativeFunction(entry, 'pointer', [], 'win64')();
   if (meeting.isNull()) throw new Error('No active meeting');
   if (!NATIVE_CONTROL_CATALOG.meetingVtableRvas.some(rva => readPointer(meeting).equals(module.base.add(rva))))
@@ -85,11 +85,11 @@ rpc.exports.control = function (request, threadId, wakeWindowText = '0') {
     // Most wrappers are void and store an error in the bridge. A local
     // acceptance still does not prove that the remote participant changed.
     const acceptedLocally = command.mutates
-      ? new NativeFunction(context.module.base.add(0x113b0), 'bool', [], 'win64')() : null;
+      ? new NativeFunction(context.module.base.add(ZOOM_LAYOUT.bridge.lastCallAccepted), 'bool', [], 'win64')() : null;
     let bridgeErrorCodeRaw = null;
     if (command.mutates) {
       try {
-        const errors = new NativeFunction(context.module.base.add(0x34994), 'pointer', [], 'win64')();
+        const errors = new NativeFunction(context.module.base.add(ZOOM_LAYOUT.bridge.lastErrorHelper), 'pointer', [], 'win64')();
         const getter = readPointer(readPointer(errors).add(8));
         if (getter.compare(context.module.base) >= 0 && getter.compare(context.module.base.add(context.module.size)) < 0)
           bridgeErrorCodeRaw = new NativeFunction(getter, 'int', ['pointer'], 'win64')(errors);
@@ -113,7 +113,7 @@ rpc.exports.launchpoll = function (request, threadId, wakeWindowText = '0') {
     const plugin = Process.getModuleByName('zVideoAppPlugin.dll');
     const web = Process.getModuleByName('zWebService.dll');
     const component = ptr(request.component), document = ptr(request.document);
-    if (!readPointer(component).equals(plugin.base.add(0x43698)) || !readPointer(document).equals(web.base.add(0x709618)))
+    if (!readPointer(component).equals(plugin.base.add(ZOOM_LAYOUT.polls.component)) || !readPointer(document).equals(web.base.add(ZOOM_LAYOUT.polls.document)))
       throw new Error('Poll context changed');
     const begin = readPointer(component.add(0x40)), end = readPointer(component.add(0x48));
     let found = false, cursor = begin;
@@ -121,7 +121,7 @@ rpc.exports.launchpoll = function (request, threadId, wakeWindowText = '0') {
       if (readPointer(cursor).equals(document)) found = true;
     if (!found) throw new Error('Poll document no longer belongs to this meeting');
     const target = readPointer(readPointer(component).add(24));
-    if (!target.equals(plugin.base.add(0x349a0))) throw new Error('Unexpected poll dispatcher');
+    if (!target.equals(plugin.base.add(ZOOM_LAYOUT.polls.launch))) throw new Error('Unexpected poll dispatcher');
     new NativeFunction(target, 'void', ['pointer', 'pointer'], 'win64')(component, document.add(8));
     return { command: 'launch-poll', dispatched: true, acceptedLocally: null, effectConfirmed: false };
   }, wakeWindowText);

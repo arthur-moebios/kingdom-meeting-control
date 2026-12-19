@@ -8,6 +8,7 @@ const source = fs.readFileSync(new URL('./zoom-native-controls.js', import.meta.
 function harness({ meetingId = '1234567890', ready = 1, host = 1, cohost = 0, eligible = 1 } = {}) {
   const calls = [];
   const context = vm.createContext({ rpc: { exports: {} }, NATIVE_CONTROL_CATALOG: catalog,
+    ZOOM_LAYOUT: { bridge: { lastCallAccepted: 1, lastErrorHelper: 2 } },
     NativeFunction: function () { return () => true; },
     onMainThread: async (_thread, callback) => callback(),
     videoState: () => ({ meetingIdRaw: meetingId, inMeetingRaw: 1, conferenceReadyRaw: ready }),

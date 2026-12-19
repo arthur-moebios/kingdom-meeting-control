@@ -1,4 +1,5 @@
 // Experimental in-process research. No UI controls or target initialization.
+// ZOOM_LAYOUT is injected by the runner from the hash-matched version profile.
 // Zoom's crash handler may intercept access violations before Frida can turn
 // them into JS exceptions. Never probe an unknown/null address with try/catch.
 function readPointer(address) {
@@ -47,9 +48,9 @@ function bridgeContext() {
   const meeting = new NativeFunction(module.getExportByName('GetActiveMeeting'), 'pointer', [], 'win64')();
   if (meeting.isNull()) throw new Error('No meeting instance');
   const getter = readPointer(readPointer(meeting).add(0x88));
-  if (!getter.equals(module.base.add(0x1be30))) throw new Error('Unexpected sharing getter');
-  const helper = readPointer(meeting.add(0x29c8));
-  if (helper.isNull() || !readPointer(helper).equals(module.base.add(0x195b90)))
+  if (!getter.equals(module.base.add(ZOOM_LAYOUT.bridge.shareGetter))) throw new Error('Unexpected sharing getter');
+  const helper = readPointer(meeting.add(ZOOM_LAYOUT.bridge.shareOffset));
+  if (helper.isNull() || !readPointer(helper).equals(module.base.add(ZOOM_LAYOUT.bridge.shareVtable)))
     throw new Error('Expected initialized sharing helper is absent');
   return { module, meeting, helper };
 }
@@ -57,7 +58,7 @@ function bridgeContext() {
 function videoState() {
   const module = Process.getModuleByName('zVideoUI.dll');
   const invoke = (name, result) => new NativeFunction(module.getExportByName(name), result, [], 'win64')();
-  const common = Process.getModuleByName('Cmmlib.dll');
+  const common = Process.getModuleByName(ZOOM_LAYOUT.stringModule);
   const text = Memory.alloc(64);
   const number = Memory.alloc(8); number.writeS64(0);
   const destroyText = new NativeFunction(common.getExportByName('??1?$CStringT@_W@Cmm@@UEAA@XZ'), 'void', ['pointer'], 'win64');
@@ -78,8 +79,8 @@ function videoState() {
 
 function sharingSettings(module, helper) {
   const get = rva => new NativeFunction(module.base.add(rva), 'int', ['pointer', 'int'], 'win64')(helper, 0);
-  return { optimizeRaw: get(0x475c0), computerAudioRaw: get(0x41090),
-    audioModeRaw: new NativeFunction(module.base.add(0x48380), 'int', ['pointer'], 'win64')(helper) };
+  return { optimizeRaw: get(ZOOM_LAYOUT.bridge.optimizeGet), computerAudioRaw: get(ZOOM_LAYOUT.bridge.audioGet),
+    audioModeRaw: new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.audioMode), 'int', ['pointer'], 'win64')(helper) };
 }
 
 function readBooleanPreference(name) {
@@ -143,24 +144,24 @@ rpc.exports = {
       result.settingsBefore = sharingSettings(module, helper);
       if (command === 'query') {
         const flags = Memory.alloc(8); flags.writeU64(0);
-        result.canStartRaw = new NativeFunction(module.base.add(0x3fac0), 'int', ['pointer', 'pointer'], 'win64')(helper, flags);
+        result.canStartRaw = new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.canStart), 'int', ['pointer', 'pointer'], 'win64')(helper, flags);
         const { meeting } = bridgeContext();
-        const info = readPointer(meeting.add(0x2a58));
-        if (!info.isNull() && readPointer(info).equals(module.base.add(0x197b50))) {
-          result.participantsCountRaw = new NativeFunction(module.base.add(0x6f920), 'int', ['pointer', 'int'], 'win64')(info, 0);
+        const info = readPointer(meeting.add(ZOOM_LAYOUT.bridge.infoOffset));
+        if (!info.isNull() && readPointer(info).equals(module.base.add(ZOOM_LAYOUT.bridge.infoVtable))) {
+          result.participantsCountRaw = new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.participantsCount), 'int', ['pointer', 'int'], 'win64')(info, 0);
         }
         return result;
       }
       if (command === 'confirm-preview') {
         if (before.inMeetingRaw !== 0) throw new Error('Meeting already active; preview confirmation refused');
         const meeting = new NativeFunction(module.getExportByName('GetActiveMeeting'), 'pointer', [], 'win64')();
-        const meetingHelper = readPointer(meeting.add(0x2a58));
-        if (meetingHelper.isNull() || !readPointer(meetingHelper).equals(module.base.add(0x197b50)))
+        const meetingHelper = readPointer(meeting.add(ZOOM_LAYOUT.bridge.infoOffset));
+        if (meetingHelper.isNull() || !readPointer(meetingHelper).equals(module.base.add(ZOOM_LAYOUT.bridge.infoVtable)))
           throw new Error('Unexpected meeting helper');
         const preview = meetingHelper.add(8);
-        if (!readPointer(preview).equals(module.base.add(0x197ab8))) throw new Error('Unexpected preview interface');
+        if (!readPointer(preview).equals(module.base.add(ZOOM_LAYOUT.bridge.commandsVtable))) throw new Error('Unexpected preview interface');
         // Bridge forwards these flags to fields logged as audio_on/video_on.
-        result.returnRaw = new NativeFunction(module.base.add(0x70c30), 'int',
+        result.returnRaw = new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.confirmPreview), 'int',
           ['pointer', 'pointer', 'int', 'int'], 'win64')(preview, ptr(0), 0, 0);
         result.audioOn = false;
         result.videoOn = false;
@@ -172,31 +173,31 @@ rpc.exports = {
       if (command === 'leave') {
         if (!expectedMeetingId || before.meetingIdRaw !== expectedMeetingId) throw new Error('Explicit meeting required for leave');
         const meeting = new NativeFunction(module.getExportByName('GetActiveMeeting'), 'pointer', [], 'win64')();
-        const info = readPointer(meeting.add(0x2a58));
-        if (!readPointer(info).equals(module.base.add(0x197b50))) throw new Error('Unexpected meeting info');
+        const info = readPointer(meeting.add(ZOOM_LAYOUT.bridge.infoOffset));
+        if (!readPointer(info).equals(module.base.add(ZOOM_LAYOUT.bridge.infoVtable))) throw new Error('Unexpected meeting info');
         const commands = info.add(8);
-        if (!readPointer(commands).equals(module.base.add(0x197ab8))) throw new Error('Unexpected meeting commands');
-        new NativeFunction(module.base.add(0x667e0), 'void', ['pointer', 'int'], 'win64')(commands, 0);
+        if (!readPointer(commands).equals(module.base.add(ZOOM_LAYOUT.bridge.commandsVtable))) throw new Error('Unexpected meeting commands');
+        new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.leave), 'void', ['pointer', 'int'], 'win64')(commands, 0);
         return { command, dispatched: true, effectConfirmed: false };
       }
       if (command === 'leave-alone') {
         if (before.meetingIdRaw !== '1234567890' || before.sendingSource !== '0x0' || before.shareStatusRaw !== 0)
           throw new Error('Research leave requires the authorized room without sharing');
         const { meeting } = bridgeContext();
-        const info = readPointer(meeting.add(0x2a58));
-        if (!readPointer(info).equals(module.base.add(0x197b50))) throw new Error('Unexpected meeting info');
-        const count = new NativeFunction(module.base.add(0x6f920), 'int', ['pointer', 'int'], 'win64')(info, 0);
+        const info = readPointer(meeting.add(ZOOM_LAYOUT.bridge.infoOffset));
+        if (!readPointer(info).equals(module.base.add(ZOOM_LAYOUT.bridge.infoVtable))) throw new Error('Unexpected meeting info');
+        const count = new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.participantsCount), 'int', ['pointer', 'int'], 'win64')(info, 0);
         const data = readPointer(info.sub(8));
-        const users = readPointer(data.add(0x80));
+        const users = readPointer(data.add(ZOOM_LAYOUT.bridge.dataUsers));
         const countAddress = readPointer(readPointer(users).add(0x10));
         const executable = Process.findRangeByAddress(countAddress);
         if (!executable || !executable.protection.includes('x')) throw new Error('Invalid user count function');
         const total = new NativeFunction(countAddress, 'uint', ['pointer'], 'win64')(users);
         if (count !== 1 || total !== 1) throw new Error('Leave test requires exactly one user');
         const commands = info.add(8);
-        if (!readPointer(commands).equals(module.base.add(0x197ab8))) throw new Error('Unexpected meeting commands');
+        if (!readPointer(commands).equals(module.base.add(ZOOM_LAYOUT.bridge.commandsVtable))) throw new Error('Unexpected meeting commands');
         result.participantsCountRaw = count; result.totalUsersRaw = total;
-        new NativeFunction(module.base.add(0x667e0), 'void', ['pointer', 'int'], 'win64')(commands, 0);
+        new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.leave), 'void', ['pointer', 'int'], 'win64')(commands, 0);
         result.dispatched = true;
         return result; // Context may be destroyed after this call; do not query it again.
       }
@@ -216,22 +217,23 @@ rpc.exports = {
         const items = Memory.alloc(8); items.writePointer(hwnd);
         const vector = Memory.alloc(24);
         vector.writePointer(items); vector.add(8).writePointer(items.add(8)); vector.add(16).writePointer(items.add(8));
-        const start = new NativeFunction(module.base.add(0x3fcc0), 'int', ['pointer', 'pointer'], 'win64');
+        const start = new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.start), 'int', ['pointer', 'pointer'], 'win64');
         const started = Date.now();
         result.returnRaw = start(helper, vector);
         result.callElapsedMs = Date.now() - started;
         result.hwnd = hwnd.toString();
       } else if (command === 'stop') {
         const started = Date.now();
-        new NativeFunction(module.base.add(0x42d80), 'void', ['pointer', 'pointer'], 'win64')(helper, ptr(0));
+        new NativeFunction(module.base.add(ZOOM_LAYOUT.bridge.stop), 'void', ['pointer', 'pointer'], 'win64')(helper, ptr(0));
         result.callElapsedMs = Date.now() - started;
       } else if (command === 'configure-video' || command === 'configure-image' || command === 'configure-video-muted') {
         const enabled = command === 'configure-image' ? 0 : 1;
-        for (const rva of [0x412a0, 0x47a50])
+        const { audioSet, optimizeSet } = ZOOM_LAYOUT.bridge;
+        for (const rva of [audioSet, optimizeSet])
           new NativeFunction(module.base.add(rva), 'void', ['pointer', 'int', 'int'], 'win64')(helper,
-            rva === 0x412a0 ? Number(command === 'configure-video') : enabled, 0);
+            rva === audioSet ? Number(command === 'configure-video') : enabled, 0);
       } else if (command === 'optimize' || command === 'audio') {
-        const rva = command === 'optimize' ? 0x47a50 : 0x412a0;
+        const rva = command === 'optimize' ? ZOOM_LAYOUT.bridge.optimizeSet : ZOOM_LAYOUT.bridge.audioSet;
         new NativeFunction(module.base.add(rva), 'void', ['pointer', 'int', 'int'], 'win64')(helper, 1, 0);
       } else throw new Error('Unknown research command');
       result.after = videoState();
@@ -241,15 +243,15 @@ rpc.exports = {
   },
   inventory() {
     return { processId: Process.id, architecture: Process.arch,
-      modules: Process.enumerateModules().filter(m => /^(zoom_meeting_bridge|zVideoUI|zVideoApp|zVideoAppPlugin|zWebService|zUIClient|zToolSuiteIPCHost|Cmmlib|cmmbiz)\.dll$/i.test(m.name))
+      modules: Process.enumerateModules().filter(m => /^(zoom_meeting_bridge|zVideoUI|zVideoApp|zVideoAppPlugin|zWebService|zUIClient|zToolSuiteIPCHost|Cmmlib|CmmBase|cmmbiz)\.dll$/i.test(m.name))
         .map(m => ({ name: m.name, path: m.path, base: m.base.toString(), size: m.size })),
       threads: Process.enumerateThreads().map(t => ({ id: t.id, state: t.state })) };
   },
   status() {
     const module = Process.getModuleByName('zoom_meeting_bridge.dll');
     const entry = module.getExportByName('GetActiveMeeting');
-    if (!entry.equals(module.base.add(0x23390))) throw new Error('Unexpected getter RVA');
-    const initialized = module.base.add(0x21ca38).readPointer();
+    if (!entry.equals(module.base.add(ZOOM_LAYOUT.bridge.getActiveMeeting))) throw new Error('Unexpected getter RVA');
+    const initialized = module.base.add(ZOOM_LAYOUT.bridge.root).readPointer();
     const result = { kind: 'bridge-meeting-query', processId: Process.id,
       bridgeRoot: initialized.toString(), initialized: !initialized.isNull(),
       meeting: null, helper: null, limitations: ['No sharing commands were executed.'] };
@@ -263,12 +265,12 @@ rpc.exports = {
     result.meetingVtable = table.toString();
     result.helperGetter = { address: helperGetter.toString(), module: owner?.name,
       rva: owner ? helperGetter.sub(owner.base).toString() : null };
-    if (helperGetter.equals(module.base.add(0x1be30))) {
-      const helper = readPointer(meeting.add(0x29c8));
+    if (helperGetter.equals(module.base.add(ZOOM_LAYOUT.bridge.shareGetter))) {
+      const helper = readPointer(meeting.add(ZOOM_LAYOUT.bridge.shareOffset));
       if (!helper.isNull()) {
         const table = readPointer(helper);
         result.helper = { interface: helper.toString(), vtableRva: table.sub(module.base).toString(),
-          expected: table.equals(module.base.add(0x195b90)) };
+          expected: table.equals(module.base.add(ZOOM_LAYOUT.bridge.shareVtable)) };
       }
     }
     return result;

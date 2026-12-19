@@ -6,6 +6,10 @@ import pathlib
 import struct
 import importlib.util
 
+_spec = importlib.util.spec_from_file_location('zoom_native_layouts', pathlib.Path(__file__).with_name('zoom-native-layouts.py'))
+layouts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(layouts)
+
 
 class ModuleEntry(C.Structure):
     _fields_ = [('dwSize', W.DWORD), ('th32ModuleID', W.DWORD), ('th32ProcessID', W.DWORD),
@@ -18,6 +22,7 @@ class ProcessReader:
     def __init__(self, pid):
         self.pid = pid
         self.verified = {}
+        self._profile = None
         self.kernel = C.WinDLL('kernel32', use_last_error=True)
         self.kernel.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
         self.kernel.OpenProcess.restype = W.HANDLE
@@ -98,12 +103,22 @@ class ProcessReader:
             self.verified[name.lower()] = sha256
         return result
 
+    @property
+    def profile(self):
+        """Layout of the running Zoom build; raises when the build is unknown."""
+        if self._profile is None:
+            self._profile = layouts.select(layouts.file_hash(self.module(layouts.BRIDGE)['path']))
+        return self._profile
+
+    def pinned(self, name):
+        return self.module(name, layouts.expected_hash(self.profile, name))
+
     def locate(self, address):
         module = next((m for m in self.modules if m['base'] <= address < m['base'] + m['size']), None)
         return {'module': module['name'], 'rva': hex(address - module['base'])} if module else None
 
     def cstring(self, address):
-        # Cmmlib 7.1.9 c_str@CStringT<wchar_t> at RVA 0x5e60:
+        # c_str@CStringT<wchar_t> (Cmmlib 7.1.9 RVA 0x5e60; CmmBase 7.2.5 RVA 0x25d30):
         # lea rax,[rcx+8]; cmp qword [rax+0x18],8; jb inline; mov rax,[rax].
         # Supplementary PE instruction evidence, not a remote function call.
         header = self.read(address, 40)
@@ -118,8 +133,9 @@ class ProcessReader:
 
 
 def raw_user_fields(reader, layout):
-    video = reader.module('zVideoApp.dll', '013b84868cb1d2d6c1a45359194d7e090bad87cd1e0ef7e46eba9efbf2f3d2c6')
-    reader.module('Cmmlib.dll', '9142c8d94f3e5ef8b61f2499e101d647f5623bd05b10ab903ee9d231c7a5d246')
+    video = reader.pinned('zVideoApp.dll')
+    reader.pinned(reader.profile['stringModule'])
+    user = reader.profile['user']
     vector = reader.read(layout['users'] + 0x18, 24)
     begin, end, capacity = struct.unpack('<QQQ', vector)
     if end < begin or capacity < end or (end - begin) % 8 or (capacity - begin) % 8 or capacity - begin > 4096 * 8:
@@ -127,13 +143,14 @@ def raw_user_fields(reader, layout):
     pointers = reader.read(begin, end - begin) if end != begin else b''
     users = []
     for (person,) in struct.iter_unpack('<Q', pointers):
-        if reader.ptr(person) != video['base'] + 0x7490f0:
+        if reader.ptr(person) != video['base'] + user['vtable']:
             raise ValueError('Unexpected user object vtable')
-        fields = {hex(offset): reader.u32(person + offset) for offset in (0x2d8, 0x408, 0x410, 0x494, 0x498, 0x5a4, 0x5ac, 0x5b4)}
-        if fields['0x2d8'] == 0:
+        fields = {name: reader.u32(person + user[name])
+                  for name in ('id', 'audioType', 'audioState', 'host', 'cohost', 'flags', 'hand', 'waiting')}
+        if fields['id'] == 0:
             raise ValueError('Invalid zero participant ID')
-        fields['stringCandidates'] = {hex(offset): reader.cstring(person + offset) for offset in (0x2f0, 0x340)}
-        fields['displayGuardMethod'] = reader.locate(reader.ptr(reader.ptr(person) + 0x6c8))
+        fields['stringCandidates'] = {name: reader.cstring(person + user[name]) for name in ('name', 'nameOverride')}
+        fields['displayGuardMethod'] = reader.locate(reader.ptr(reader.ptr(person) + user['displayGuardSlot']))
         users.append(fields)
     if reader.read(layout['users'] + 0x18, 24) != vector or (end != begin and reader.read(begin, end - begin) != pointers):
         raise ValueError('User vector changed while reading')
@@ -146,21 +163,21 @@ def participant_snapshot(reader):
     participants, waiting = [], []
     for item in raw:
         # Bridge GetDisplayNameByNodeID -> CmmUser virtual +0xd0. The native
-        # getter chooses the override at +0x340, fallback +0x2f0, unless hidden.
-        hidden = bool(item['0x5a4'] & (1 << 22))
-        name = '' if hidden else item['stringCandidates']['0x340'] or item['stringCandidates']['0x2f0']
-        muted = {0: False, 1: True}.get(item['0x410'])
-        person = {'id': str(item['0x2d8']), 'displayName': name,
-                  'handRaised': {0: False, 1: True}.get(item['0x5ac']),
-                  'isHost': {0: False, 1: True}.get(item['0x494']),
-                  'isCoHost': {0: False, 1: True}.get(item['0x498']),
-                  'isMuted': muted, 'audioTypeRaw': item['0x408'],
-                  'audioStateRaw': item['0x410']}
-        (waiting if item['0x5b4'] == 1 else participants).append(person)
+        # getter chooses the override name, then the base name, unless hidden.
+        hidden = bool(item['flags'] & (1 << 22))
+        name = '' if hidden else item['stringCandidates']['nameOverride'] or item['stringCandidates']['name']
+        muted = {0: False, 1: True}.get(item['audioState'])
+        person = {'id': str(item['id']), 'displayName': name,
+                  'handRaised': {0: False, 1: True}.get(item['hand']),
+                  'isHost': {0: False, 1: True}.get(item['host']),
+                  'isCoHost': {0: False, 1: True}.get(item['cohost']),
+                  'isMuted': muted, 'audioTypeRaw': item['audioType'],
+                  'audioStateRaw': item['audioState']}
+        (waiting if item['waiting'] == 1 else participants).append(person)
     after = bridge_layout(reader)
     if any(layout[key] != after[key] for key in ('root', 'meeting', 'info', 'data', 'users')):
         raise ValueError('Meeting context changed while reading')
-    return {'source': 'zoom-native-passive-memory', 'pid': reader.pid,
+    return {'source': 'zoom-native-passive-memory', 'pid': reader.pid, 'zoomVersion': reader.profile['zoomVersion'],
             'sessionToken': str(layout['meeting']) + ':' + str(layout['info']),
             'meetingId': None, 'participants': participants, 'waitingRoom': waiting,
             'partial': False, 'mutationsExecuted': 0,
@@ -170,27 +187,29 @@ def participant_snapshot(reader):
 
 
 def poll_layout(reader):
-    ui = reader.module('zVideoUI.dll', 'bd40c94d3eb1118e1c89e0216f6902f86b12eb9babf138ab05c844e98aef7749')
-    root = reader.ptr(ui['base'] + 0xd29b18)
-    instance = reader.ptr(root + 0xd8)
+    polls = reader.profile['polls']
+    expected = lambda rva: {'module': 'zVideoApp.dll', 'rva': hex(rva)}
+    ui = reader.pinned('zVideoUI.dll')
+    root = reader.ptr(ui['base'] + polls['uiRoot'])
+    instance = reader.ptr(root + polls['uiInstance'])
     method = reader.locate(reader.ptr(reader.ptr(instance) + 0x20))
-    if method != {'module': 'zVideoApp.dll', 'rva': '0x44bf0'}:
+    if method != expected(polls['instanceGetter']):
         raise ValueError('Unexpected conference holder getter')
     holder = reader.ptr(instance + 0x70)
-    if reader.locate(reader.ptr(reader.ptr(holder) + 0x10)) != {'module': 'zVideoApp.dll', 'rva': '0x82a10'}:
+    if reader.locate(reader.ptr(reader.ptr(holder) + 0x10)) != expected(polls['holderGetter']):
         raise ValueError('Unexpected active conference resolver')
-    video = reader.module('zVideoApp.dll', '013b84868cb1d2d6c1a45359194d7e090bad87cd1e0ef7e46eba9efbf2f3d2c6')
-    manager = reader.ptr(video['base'] + 0x96e5d0)
-    conference = reader.ptr(manager + 0x2a20)
-    interface = conference + 0x2b0
-    if reader.locate(reader.ptr(reader.ptr(interface))) != {'module': 'zVideoApp.dll', 'rva': '0x506d90'}:
+    video = reader.pinned('zVideoApp.dll')
+    manager = reader.ptr(video['base'] + polls['manager'])
+    conference = reader.ptr(manager + polls['conference'])
+    interface = conference + polls['conferenceInterface']
+    if reader.locate(reader.ptr(reader.ptr(interface))) != expected(polls['conferenceGetter']):
         raise ValueError('Unexpected conference API interface')
-    api = conference + 0x178
-    if reader.locate(reader.ptr(reader.ptr(api) + 0x98)) != {'module': 'zVideoApp.dll', 'rva': '0x4f6790'}:
+    api = conference + polls['api']
+    if reader.locate(reader.ptr(reader.ptr(api) + 0x98)) != expected(polls['apiGetter']):
         raise ValueError('Unexpected poll API getter')
     component = reader.ptr(api - 8)
-    plugin = reader.module('zVideoAppPlugin.dll', '67939de0ae3508071956204fc62b670bd51bd8b93c0d294b8f92ba4c0929e48f')
-    if reader.ptr(component) != plugin['base'] + 0x43698:
+    plugin = reader.pinned('zVideoAppPlugin.dll')
+    if reader.ptr(component) != plugin['base'] + polls['component']:
         raise ValueError('Unexpected poll component interface')
     begin, end = reader.ptr(component + 0x40), reader.ptr(component + 0x48)
     if end < begin or end - begin > 128 * 8 or (end - begin) % 8:
@@ -225,25 +244,26 @@ def verify_vector(reader, guard):
 
 def poll_snapshot(reader):
     layout = poll_layout(reader)
-    web = reader.module('zWebService.dll', 'c49409475e4a745ae10cd058fb66e19c2426105f479f0335149a0ba267c6ea45')
+    web = reader.pinned('zWebService.dll')
+    types = reader.profile['polls']
     documents, doc_guard = pointer_vector(reader, layout['component'] + 0x40, 128)
     polls = []
     for document in documents:
-        if reader.ptr(document) != web['base'] + 0x709618:
+        if reader.ptr(document) != web['base'] + types['document']:
             raise ValueError('Unexpected poll document type')
         poll = {'id': reader.cstring(document + 8), 'name': reader.cstring(document + 0x30),
                 'rawCounters': {hex(o): reader.u32(document + o) for o in (0x58, 0x5c, 0x80, 0x8c, 0x90, 0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xb8, 0xbc)},
                 'questions': []}
         questions, question_guard = pointer_vector(reader, document + 0x60, 128)
         for question in questions:
-            if reader.ptr(question) != web['base'] + 0x709788:
+            if reader.ptr(question) != web['base'] + types['question']:
                 raise ValueError('Unexpected poll question type')
             q = {'id': reader.cstring(question + 8), 'text': reader.cstring(question + 0x30),
                  'rawCounters': {hex(o): reader.u32(question + o) for o in (0x98, 0x9c, 0xf0, 0xf4, 0xf8, 0x118, 0x11c)},
                  'options': []}
             options, option_guard = pointer_vector(reader, question + 0x80, 256)
             for option in options:
-                if reader.ptr(option) != web['base'] + 0x7098c8:
+                if reader.ptr(option) != web['base'] + types['option']:
                     raise ValueError('Unexpected poll option type')
                 q['options'].append({'id': reader.cstring(option + 8), 'label': reader.cstring(option + 0x30),
                                      'rawCounters': {hex(o): reader.u32(option + o) for o in (0x58, 0x5c, 0xd8)}})
@@ -263,23 +283,24 @@ def poll_snapshot(reader):
 
 
 def bridge_layout(reader):
-    bridge = reader.module('zoom_meeting_bridge.dll', '417c53cd26dfd8c24d6b9225db18bdc4fc03ec198aa2dac8f61c80322bc5f2b2')
+    bridge = reader.pinned(layouts.BRIDGE)
+    layout = reader.profile['bridge']
     base = bridge['base']
-    root = reader.ptr(base + 0x21ca38)
-    if reader.ptr(root + 8) != base + 0x18f950:
+    root = reader.ptr(base + layout['root'])
+    if reader.ptr(root + 8) != base + layout['managerVtable']:
         raise RuntimeError('Unexpected active meeting manager')
-    # Emulate only the observed reads in GetActiveMeeting/0x13680/0x251a8.
-    choices = [reader.ptr(root + offset) for offset in (0x670, 0x6d8, 0x740)]
-    meeting = next((value for value in choices if value), root + 0x780)
-    if reader.ptr(meeting) not in (base + 0x18fcc8, base + 0x191c60):
+    # Emulate only the observed reads of GetActiveMeeting and its resolver.
+    choices = [reader.ptr(root + offset) for offset in layout['meetingChoices']]
+    meeting = next((value for value in choices if value), root + layout['meetingDefault'])
+    if reader.ptr(meeting) not in [base + table for table in layout['meetingVtables']]:
         raise RuntimeError('Unexpected meeting interface; no fallback scan: ' + str(reader.locate(reader.ptr(meeting))))
-    info = reader.ptr(meeting + 0x2a58)
-    if reader.ptr(info) != base + 0x197b50:
+    info = reader.ptr(meeting + layout['infoOffset'])
+    if reader.ptr(info) != base + layout['infoVtable']:
         raise RuntimeError('Unexpected meeting info interface')
     data = reader.ptr(info - 8)
-    users = reader.ptr(data + 0x80)
+    users = reader.ptr(data + layout['dataUsers'])
     table = reader.ptr(users)
-    if reader.ptr(base + 0x21ca38) != root:
+    if reader.ptr(base + layout['root']) != root:
         raise RuntimeError('Meeting manager changed during read')
     return {'root': root, 'meeting': meeting, 'info': info, 'data': data, 'users': users,
             'userListVtable': reader.locate(table),

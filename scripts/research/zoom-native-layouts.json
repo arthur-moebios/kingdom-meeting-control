@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "zoomVersion": "7.1.9.48550",
+      "modules": {
+        "zoom_meeting_bridge.dll": "417c53cd26dfd8c24d6b9225db18bdc4fc03ec198aa2dac8f61c80322bc5f2b2",
+        "zvideoui.dll": "bd40c94d3eb1118e1c89e0216f6902f86b12eb9babf138ab05c844e98aef7749",
+        "zvideoapp.dll": "013b84868cb1d2d6c1a45359194d7e090bad87cd1e0ef7e46eba9efbf2f3d2c6",
+        "zvideoappplugin.dll": "67939de0ae3508071956204fc62b670bd51bd8b93c0d294b8f92ba4c0929e48f",
+        "zwebservice.dll": "c49409475e4a745ae10cd058fb66e19c2426105f479f0335149a0ba267c6ea45",
+        "cmmlib.dll": "9142c8d94f3e5ef8b61f2499e101d647f5623bd05b10ab903ee9d231c7a5d246",
+        "cmmbiz.dll": "89e9cddcad6a87deb89ce5fe45019cf68060ba5643647f2ad8bc0c1205e89c33"
+      },
+      "stringModule": "Cmmlib.dll",
+      "entryPreferences": true,
+      "bridge": {
+        "getActiveMeeting": "0x23390", "root": "0x21ca38", "managerVtable": "0x18f950",
+        "meetingChoices": ["0x670", "0x6d8", "0x740"], "meetingDefault": "0x780",
+        "meetingVtables": ["0x18fcc8", "0x191c60"],
+        "shareGetter": "0x1be30", "shareOffset": "0x29c8", "shareVtable": "0x195b90",
+        "infoOffset": "0x2a58", "infoVtable": "0x197b50", "commandsVtable": "0x197ab8", "dataUsers": "0x80",
+        "optimizeGet": "0x475c0", "optimizeSet": "0x47a50", "audioGet": "0x41090", "audioSet": "0x412a0", "audioMode": "0x48380",
+        "canStart": "0x3fac0", "start": "0x3fcc0", "stop": "0x42d80",
+        "participantsCount": "0x6f920", "confirmPreview": "0x70c30", "leave": "0x667e0",
+        "lastCallAccepted": "0x113b0", "lastErrorHelper": "0x34994"
+      },
+      "user": {
+        "vtable": "0x7490f0", "displayGuardSlot": "0x6c8",
+        "id": "0x2d8", "name": "0x2f0", "nameOverride": "0x340", "audioType": "0x408", "audioState": "0x410",
+        "host": "0x494", "cohost": "0x498", "flags": "0x5a4", "hand": "0x5ac", "waiting": "0x5b4"
+      },
+      "polls": {
+        "uiRoot": "0xd29b18", "uiInstance": "0xd8", "instanceGetter": "0x44bf0", "holderGetter": "0x82a10",
+        "manager": "0x96e5d0", "conference": "0x2a20", "conferenceInterface": "0x2b0", "conferenceGetter": "0x506d90",
+        "api": "0x178", "apiGetter": "0x4f6790", "component": "0x43698", "launch": "0x349a0",
+        "document": "0x709618", "question": "0x709788", "option": "0x7098c8"
+      }
+    },
+    {
+      "zoomVersion": "7.2.5.51704",
+      "modules": {
+        "zoom_meeting_bridge.dll": "1b4764f219d7f511aa8537c08527f8d1cf9e7b9dc03711d91b562bfac0a47fd9",
+        "zvideoui.dll": "d12dbf55c27cf2b30209a50a005df3a5b157bfdff156348a992dd081906dfc3d",
+        "zvideoapp.dll": "1f66504aacb80d08bb097c0e6a6b8735537a0563c7efb3270c867e0a52960932",
+        "zvideoappplugin.dll": "171b8e8298233c1fadf159fd2a0475d0cfba9652aaead135e8ad11ec4b5ab465",
+        "zwebservice.dll": "0933bd03236cfe295de81d2afcc95f5d13db10fb20d544481ac18fdc7c9721cf",
+        "cmmbase.dll": "35ccae932e6966961cdfd7270825f875089e70c3cc6e69fed90ebb568dc45a09"
+      },
+      "stringModule": "CmmBase.dll",
+      "entryPreferences": false,
+      "bridge": {
+        "getActiveMeeting": "0x23f20", "root": "0x22d488", "managerVtable": "0x19ac78",
+        "meetingChoices": ["0x678", "0x6e0", "0x748"], "meetingDefault": "0x788",
+        "meetingVtables": ["0x19b0c0", "0x19d070"],
+        "shareGetter": "0x1c190", "shareOffset": "0x2b68", "shareVtable": "0x1a1118",
+        "infoOffset": "0x2bf8", "infoVtable": "0x1a3388", "commandsVtable": "0x1a31c8", "dataUsers": "0x80",
+        "optimizeGet": "0x489f0", "optimizeSet": "0x48e80", "audioGet": "0x424c0", "audioSet": "0x426d0", "audioMode": "0x4a6f0",
+        "canStart": "0x40ee0", "start": "0x410f0", "stop": "0x441b0",
+        "participantsCount": "0x71d80", "confirmPreview": "0x730d0", "leave": "0x68c40",
+        "lastCallAccepted": "0x11550", "lastErrorHelper": "0x35d44"
+      },
+      "user": {
+        "vtable": "0x7d7980", "displayGuardSlot": "0x6c0",
+        "id": "0x468", "name": "0x480", "nameOverride": "0x4d0", "audioType": "0x598", "audioState": "0x5a0",
+        "host": "0x624", "cohost": "0x628", "flags": "0x734", "hand": "0x73c", "waiting": "0x744"
+      },
+      "polls": {
+        "uiRoot": "0xdb51d8", "uiInstance": "0xe0", "instanceGetter": "0x4c9e0", "holderGetter": "0x8c3f0",
+        "manager": "0xa21710", "conference": "0x2cf0", "conferenceInterface": "0x2a8", "conferenceGetter": "0x578760",
+        "api": "0x178", "apiGetter": "0x5678f0", "component": "0x447f8", "launch": "0x35b60",
+        "document": "0x764b58", "question": "0x764cc8", "option": "0x764e08"
+      },
+      "controls": {
+        "helpers": {
+          "audio": { "meetingOffset": "0x2778", "adjust": 0, "vtableRva": "0x1a1ab0", "getterSlot": 10, "getterRva": "0x1b960" },
+          "participantAction": { "meetingOffset": "0x26e8", "adjust": 16, "vtableRva": "0x1a8ea8", "getterSlot": 9, "getterRva": "0x1b550" },
+          "participantInfo": { "meetingOffset": "0x26e8", "adjust": 8, "vtableRva": "0x1a9038", "getterSlot": 9, "getterRva": "0x1b550" },
+          "waiting": { "meetingOffset": "0x2928", "adjust": 0, "vtableRva": "0x1a9aa8", "getterSlot": 13, "getterRva": "0x1bc20" },
+          "security": { "meetingOffset": "0x2bf8", "adjust": 16, "vtableRva": "0x1a3260", "getterSlot": 67, "getterRva": "0x1be40" },
+          "meetingAction": { "meetingOffset": "0x2bf8", "adjust": 8, "vtableRva": "0x1a31c8", "getterSlot": 67, "getterRva": "0x1be40" }
+        },
+        "commands": {
+          "join-audio": { "slot": 1, "rva": "0x5a0e0" },
+          "leave-audio": { "slot": 2, "rva": "0x5a0f0" },
+          "mute-self": { "slot": 3, "rva": "0x5a100" },
+          "unmute-self": { "slot": 4, "rva": "0x5a170" },
+          "mute-participant": { "slot": 5, "rva": "0x5a1d0" },
+          "ask-unmute-participant": { "slot": 6, "rva": "0x5a200" },
+          "ask-unmute-all": { "slot": 20, "rva": "0x5ba80" },
+          "mute-all": { "slot": 21, "rva": "0x5bab0" },
+          "admit-all": { "slot": 5, "rva": "0xb72f0" },
+          "admit-participant": { "slot": 6, "rva": "0xb78e0" },
+          "set-allow-unmute": { "slot": 7, "rva": "0x6ea90" },
+          "lower-hand": { "slot": 14, "rva": "0xabc80" },
+          "lower-all-hands": { "slot": 13, "rva": "0xab520" },
+          "reclaim-host": { "slot": 15, "rva": "0xac6a0" },
+          "lock-meeting": { "slot": 5, "rva": "0x69af0" },
+          "unlock-meeting": { "slot": 6, "rva": "0x69b00" },
+          "can-reclaim-host": { "slot": 29, "rva": "0xa68b0" },
+          "allow-unmute-status": { "slot": 8, "rva": "0x6efe0" },
+          "microphone-status": { "slot": 22, "rva": "0x5bae0" }
+        }
+      }
+    }
+  ]
+}

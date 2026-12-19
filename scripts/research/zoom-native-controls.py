@@ -48,9 +48,9 @@ def execute_plan(plan, pid=None, thread=None):
         target = discovery.discover_one()
         pid, thread = target['pid'], target['thread']
     with bridge.BridgeClient(pid, controls=True) as client:
-        client.verify('zoom_meeting_bridge.dll', CATALOG['bridgeSha256'])
-        client.verify('zVideoUI.dll', 'bd40c94d3eb1118e1c89e0216f6902f86b12eb9babf138ab05c844e98aef7749')
-        client.verify('Cmmlib.dll', '9142c8d94f3e5ef8b61f2499e101d647f5623bd05b10ab903ee9d231c7a5d246')
+        client.verify('zoom_meeting_bridge.dll')
+        client.verify('zVideoUI.dll')
+        client.verify(client.profile['stringModule'])
         request = {**plan, 'execute': True}
         return client.script.exports_sync.control(request, thread, client.wake_window(thread))
 
